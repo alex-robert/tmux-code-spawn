@@ -40,5 +40,6 @@ tmux set-option -t "$session" detach-on-destroy on
 # Record which window launched it, so the picker can jump back here later.
 [ -n "$window" ] && tmux set-option -t "$session" @claude_origin "$window"
 
-title=" Agent "
-tmux display-popup -w "$w" -h "$h" -b rounded -T "$title" -E "tmux attach-session -t '$session'"
+title="$(get_tmux_option @claude_agent_title ' Agent ')"
+
+tmux display-popup -w "$w" -h "$h" -b heavy -T "$title" -E "tmux attach-session -t '$session'"

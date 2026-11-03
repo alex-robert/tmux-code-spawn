@@ -83,7 +83,7 @@ fi
 # and closes the picker.
 sel=$("${list_cmd[@]}" | fzf --ansi --delimiter='\t' --with-nth=5,6,7,8 \
   --reverse --cycle --header='Claude agents · enter: jump · ctrl-x: kill · ctrl-y: copy' \
-  --preview="$self --preview {2}" --preview-window='up,70%,follow' \
+  --preview="$self --preview {2}" --preview-window='top,70%,follow' \
   --bind="ctrl-x:execute-silent(kill {3})+reload(sleep 0.3; $self --list)" \
   --bind="ctrl-y:execute-silent($self --copy {7})+abort" \
   --bind='change:first' \
