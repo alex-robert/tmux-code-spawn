@@ -16,6 +16,9 @@ args="$(get_tmux_option @claude_args '')"
 w="$(get_tmux_option @claude_popup_width '90%')"
 h="$(get_tmux_option @claude_popup_height '90%')"
 
+
+
+path="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$path")"
 session="${prefix}$(session_hash "$path")"
 
 if [[ "$(tmux display-message -p '#S')" == "$prefix"* ]]; then
