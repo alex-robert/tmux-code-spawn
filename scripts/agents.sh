@@ -3,15 +3,14 @@
 #
 # Claude self-reports its status: each session writes its own state to disk. We
 # read those files, falling back to `claude agents --json`. So this needs no
-# Claude Code hooks, and no `pane_current_command` scan — on macOS a pane reports
+# Claude Code hooks, and no `pane_current_command` scan - on macOS a pane reports
 # its parent shell there, never the `claude` child running inside it.
 #
 # Identity is the Claude process, not the tmux session. Joining pid -> tty -> pane
 # is what lets several Claudes in one project (same cwd, same session, different
 # windows) each get a row of their own.
 #
-#   Row: rank \t pane_id \t pid \t kind \t icon \t age \t loc \t path
-#   rank/pane_id/pid/kind are hidden from the display via fzf's --with-nth.
+#   Row: pane_id \t pid \t loc \t icon \t age \t loc \t path   (see picker.sh)
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=helpers.sh
@@ -37,7 +36,7 @@ session_recs() {
 # agents, so proc-start stays empty. It reports no last-activity time either; the
 # transcript's mtime stands in for it.
 cli_recs() {
-  $(get_tmux_option @claude_command 'claude') agents --json 2>/dev/null |
+  $(get_tmux_option @cs_claude_command 'claude') agents --json 2>/dev/null |
     jq -r '.[] | select(.kind == "interactive") | [.pid, .status, .sessionId, .cwd] | @tsv' 2>/dev/null |
     while IFS=$'\t' read -r pid status sid cwd; do
       printf '%s\t%s\t%s\t%s\t%s\t\n' "$pid" "$status" "$sid" "$cwd" "$(claude_transcript_mtime "$sid")"
@@ -46,8 +45,8 @@ cli_recs() {
 
 # proc_starts <recs>
 # Linux only: Claude records field 22 of /proc/<pid>/stat as proc-start there.
-# Strip greedily past ") " first — field 2 is the parenthesised command name and
-# may itself contain ") " — which leaves field 22 as the 20th of what remains.
+# Strip greedily past ") " first - field 2 is the parenthesised command name and
+# may itself contain ") " - which leaves field 22 as the 20th of what remains.
 proc_starts() {
   printf '%s\n' "$1" | cut -f1 | while IFS= read -r pid; do
     IFS= read -r stat 2>/dev/null <"/proc/$pid/stat" || continue
@@ -61,7 +60,7 @@ proc_starts() {
 # Tagged streams into one awk: pid->tty+start, tty->pane, and the agents. One `ps`
 # serves both joins, which matters on macOS where each call costs over 100ms.
 #
-# With <verify> set, the recs came from the session files and liveness is on us —
+# With <verify> set, the recs came from the session files and liveness is on us -
 # ctrl-x kills the pid on the row. A crashed Claude leaves its file behind and the
 # pid may since have been recycled, so a rec counts only while that pid still has
 # the start time the file recorded: `ps lstart` in UTC, or /proc on Linux. A rec
@@ -74,13 +73,12 @@ render() {
     TZ=UTC LC_ALL=C ps -o pid=,tty=,lstart= -p "$(printf '%s\n' "$1" | cut -f1 | paste -sd, -)" 2>/dev/null |
       awk '{ print "P\t" $1 "\t" $2 "\t" $3 " " $4 " " $5 " " $6 " " $7 }'
     [ -r /proc/self/stat ] && proc_starts "$1"
-    tmux list-panes -a -F $'T\t#{pane_tty}\t#{pane_id}\t#{session_name}\t#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null
+    tmux list-panes -a -F $'T\t#{pane_tty}\t#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null
     printf '%s\n' "$1" | sed $'s/^/A\t/'
-  } | awk -F'\t' -v verify="$2" -v now="$(date +%s)" -v home="$HOME" \
-    -v prefix="$(get_tmux_option @claude_session_prefix 'claude-')" '
+  } | awk -F'\t' -v verify="$2" -v now="$(date +%s)" -v home="$HOME" '
     $1 == "P" { tty_of[$2] = $3; start[$2] = $4; next }
     $1 == "S" { start[$2] = $3; next }
-    $1 == "T" { sub(/^\/dev\//, "", $2); pane[$2] = $3; sess[$2] = $4; loc[$2] = $5; next }
+    $1 == "T" { sub(/^\/dev\//, "", $2); pane[$2] = $3; loc[$2] = $4; next }
     $1 == "A" && $2 != "" {
       if (verify) {
         if ($3 == "" || $4 == "" || $5 == "" || $7 == "") { bad = 1; exit }
@@ -103,23 +101,21 @@ render() {
       else if (mins < 60)   age = mins "m"
       else if (mins < 2880) age = int(mins / 60) "h"
       else                  age = int(mins / 1440) "d"
-      kind = (index(sess[tty], prefix) == 1) ? "dedicated" : "loose"
-
       path = $5
       if (index(path, home) == 1) path = "~" substr(path, length(home) + 1)
 
       printf "%d\t%s\t%s\t%s\t%s\t%s\t%5s\t%s\t%s\n",
-        secs, rank, pane[tty], $2, kind, icon, age, loc[tty], path
+        secs, rank, pane[tty], $2, loc[tty], icon, age, loc[tty], path
     }
     END { exit (bad || !live) }
-  ' | sort -t$'\t' $sort_keys | cut -f2-
-  # The age column mixes units ("5m", "3h", "2d"), so the sort runs on a leading
-  # seconds column, cut off once it has served.
+  ' | sort -t$'\t' $sort_keys | cut -f3-
+  # The age column mixes units ("5m", "3h", "2d"), so the sort runs on leading
+  # seconds and rank columns, cut off once they have served.
 }
 
 # status: rank asc (what needs you floats up), then age asc so whatever just went
 # idle sits at the top of its group. recent: age asc alone.
-if [ "$(get_tmux_option @claude_sort 'status')" = recent ]; then
+if [ "$(get_tmux_option @cs_claude_sort 'status')" = recent ]; then
   sort_keys='-k1,1n'
 else
   sort_keys='-k2,2n -k1,1n'

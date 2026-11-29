@@ -1,14 +1,13 @@
 {
-  "name": "tmux-claude-hatch",
+  "name": "tmux-code-spawn",
   "owner": {
-    "name": "Takuya Matsuyama",
-    "email": "hi@craftz.dog"
+    "name": "Alex Robert"
   },
   "plugins": [
     {
-      "name": "tmux-claude-hatch",
-      "source": "./plugins/tmux-claude-hatch",
-      "description": "Companion hooks for tmux-claude-hatch: ring the terminal bell when an agent needs you, and keep the picker's agent cache fresh."
+      "name": "tmux-code-spawn",
+      "source": "./plugins/tmux-code-spawn",
+      "description": "Companion hooks for tmux-code-spawn: ring the terminal bell when an agent needs you, and keep the picker's agent cache fresh."
     }
   ]
 }

@@ -1,36 +1,49 @@
 #!/usr/bin/env bash
-# Interactive picker for running Claude agents.
+# fzf picker over panes, one mode per kind.
 #
-#   picker.sh           fzf picker; on enter, jumps to the chosen agent.
-#   picker.sh --list    print the rows and refresh the cache (used by fzf's
-#                       async initial load and by the ctrl-x reload).
-#   picker.sh --copy <text>
-#                       copy <text> to the clipboard (used by ctrl-y).
-#   picker.sh --preview <pane>
-#                       capture <pane> without its trailing blank lines, which
-#                       would otherwise leave fzf's `follow` scrolled onto padding.
+#   picker.sh <mode> <client> <sel-file>   interactive. A pane in a popup session
+#                                          writes that session to <sel-file> for
+#                                          cs.sh to open; any other is focused on <client>
+#   picker.sh --list <mode>                print the rows and refresh the cache
+#   picker.sh --preview <pane>             capture <pane> without trailing blank lines,
+#                                          which would leave fzf's `follow` on padding
+#   picker.sh --copy <text>                copy <text> to the clipboard
+#   picker.sh --kill <mode> <arg>          kill what a row stands for
 #
-# Rows come from agents.sh, which pairs each running Claude with the tmux pane it
-# occupies. Two kinds of row jump differently:
-#   dedicated  a Claude in a `claude-*` session this plugin launched — resumed in
-#              the popup, over the window it was launched from.
-#   loose      a Claude running in any other pane — focused in place.
+# Rows: pane_id \t kill-arg \t location \t displayed columns...
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=helpers.sh
 . "$DIR/helpers.sh"
 
-cache="${TMPDIR:-/tmp}/tmux-claude-agents-$(id -u).cache"
+rows_claude() {
+  "$DIR/agents.sh"
+}
 
-if [ "${1:-}" = '--list' ]; then
-  tmp="$cache.$$"
-  "$DIR/agents.sh" >"$tmp" 2>/dev/null
-  mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp"
+# Joined on tty: pane_current_command misses an nvim spawned from yazi.
+rows_nvim() {
+  awk -v OFS='\t' -v home="$HOME" '
+    NR == FNR { if ($2 ~ /(^|\/)nvim$/) tty["/dev/" $1]; next }
+    $1 in tty { sub("^" home, "~", $4); print $2, "", $3, $3, $4 }
+  ' <(ps -axo tty=,args=) FS='\t' \
+    <(tmux list-panes -a -F $'#{pane_tty}\t#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}')
+}
+
+rows_float() {
+  tmux list-panes -a -f '#{&&:#{m:cs-float-*,#{session_name}},#{&&:#{window_active},#{pane_active}}}' \
+    -F $'#{pane_id}\t#{session_name}\t#{session_name}:#{window_index}.#{pane_index}\t#{s/^cs-float-//:session_name}\t#{pane_current_path}' |
+    awk -F'\t' -v OFS='\t' -v home="$HOME" '{ sub("^" home, "~", $5); print }'
+}
+
+case "${1:-}" in
+--list)
+  cache="${TMPDIR:-/tmp}/tmux-code-spawn-$(id -u)-$2.cache"
+  "rows_$2" >"$cache.$$" 2>/dev/null
+  mv -f "$cache.$$" "$cache" 2>/dev/null || rm -f "$cache.$$"
   cat "$cache" 2>/dev/null
   exit 0
-fi
-
-if [ "${1:-}" = '--preview' ]; then
+  ;;
+--preview)
   # A line holding only escape codes (from -e) is still blank.
   tmux capture-pane -ept "${2:-}" 2>/dev/null |
     awk -v esc="$(printf '\033')" '
@@ -39,85 +52,73 @@ if [ "${1:-}" = '--preview' ]; then
       { printf "%s", held; held = ""; print }
     '
   exit 0
-fi
-
-if [ "${1:-}" = '--copy' ]; then
-  copy_to_clipboard "${2:-}" &&
-    tmux display-message "tmux-claude-hatch: copied ${2:-}"
+  ;;
+--copy)
+  copy_to_clipboard "${2:-}" && tmux display-message "tmux-code-spawn: copied ${2:-}"
   exit 0
-fi
+  ;;
+--kill)
+  # A popup session dies with its last pane, a loose pane keeps the shell that hosted Claude.
+  [ -n "${3:-}" ] || exit 0
+  [ "$2" = claude ] && kill "$3"
+  [ "$2" = float ] && tmux kill-session -t "=$3"
+  exit 0
+  ;;
+esac
 
-for tool in fzf jq "$(get_tmux_option @claude_command 'claude')"; do
+mode="$1" client="$2" sel_file="$3"
+for tool in fzf $([ "$mode" = claude ] && echo jq); do
   command -v "$tool" >/dev/null 2>&1 || {
-    tmux display-message "tmux-claude-hatch: $tool is required for the picker"
+    tmux display-message "tmux-code-spawn: $tool is required for the picker"
     exit 0
   }
 done
 
 self="$DIR/picker.sh"
-export FZF_DEFAULT_OPTS=''
-export CLAUDE_PICKER="$self"
+export FZF_DEFAULT_OPTS='' CS_PICKER="$self" CS_MODE="$mode"
 
-# Arbitrary user fzf options (e.g. custom --bind or --preview-window)
 extra_opts=()
-fzf_options="$(get_tmux_option @claude_fzf_options '')"
+fzf_options="$(get_tmux_option @cs_fzf_options '')"
 [ -n "$fzf_options" ] && eval "extra_opts=($fzf_options)"
 
-# Load the session list asynchronously. Painting the first frame from the cache
-# can be turned off with @claude_picker_cache, since a cached frame can show a
-# stale status.
-list_cmd=("$self" --list)
+# The first frame can come from the cache, then the real list replaces it. A
+# cached frame can show a stale status, hence @cs_picker_cache.
+cache="${TMPDIR:-/tmp}/tmux-code-spawn-$(id -u)-$mode.cache"
+list_cmd=("$self" --list "$mode")
 sync_opts=()
-now=$(date +%s)
 mtime=$(file_mtime "$cache")
-if [ "$(get_tmux_option @claude_picker_cache 'on')" = on ] &&
-  [ -s "$cache" ] && [ -n "$mtime" ] && [ $((now - mtime)) -lt 3600 ]; then
+if [ "$(get_tmux_option @cs_picker_cache 'on')" = on ] &&
+  [ -s "$cache" ] && [ -n "$mtime" ] && [ $(($(date +%s) - mtime)) -lt 3600 ]; then
   list_cmd=(cat "$cache")
-  sync_opts=(--bind "load:unbind(load)+reload-sync($self --list)")
+  sync_opts=(--bind "load:unbind(load)+reload-sync($self --list $mode)")
 fi
 
-# ctrl-x kills the Claude process itself: a dedicated session dies with its last
-# window, while a loose pane keeps the shell that hosted it. The reload waits a
-# beat so the process is gone by the time agents.sh looks for it.
-# ctrl-y copies the agent's location (session:window.pane, e.g. claude-88074b0e:0.0)
-# and closes the picker.
-sel=$("${list_cmd[@]}" | fzf --ansi --delimiter='\t' --with-nth=5,6,7,8 \
-  --reverse --cycle --header='Claude agents · enter: jump · ctrl-x: kill · ctrl-y: copy' \
-  --preview="$self --preview {2}" --preview-window='top,70%,follow' \
-  --bind="ctrl-x:execute-silent(kill {3})+reload(sleep 0.3; $self --list)" \
-  --bind="ctrl-y:execute-silent($self --copy {7})+abort" \
+header='enter: jump · ctrl-x: kill · ctrl-y: copy'
+[ "$mode" = nvim ] && header='enter: jump · ctrl-y: copy'
+
+# The reload after a kill waits a beat so the process is gone when the rows are listed.
+sel=$("${list_cmd[@]}" | fzf --ansi --delimiter='\t' --with-nth=4.. \
+  --reverse --cycle --header="$header" \
+  --preview="$self --preview {1}" --preview-window='top,70%,follow' \
+  --bind="ctrl-x:execute-silent($self --kill $mode {2})+reload(sleep 0.3; $self --list $mode)" \
+  --bind="ctrl-y:execute-silent($self --copy {3})+abort" \
   --bind='change:first' \
   ${sync_opts[@]+"${sync_opts[@]}"} \
   ${extra_opts[@]+"${extra_opts[@]}"})
 
-[ -z "$sel" ] && exit 0
-pane=$(printf '%s' "$sel" | cut -f2)
-kind=$(printf '%s' "$sel" | cut -f4)
+[ -n "$sel" ] || exit 0
+pane="${sel%%$'\t'*}"
+session="$(tmux display-message -p -t "$pane" '#{session_name}' 2>/dev/null)"
 
-parent=$(tmux show-options -gqv @claude_parent 2>/dev/null)
-session=$(tmux display-message -p -t "$pane" '#{session_name}' 2>/dev/null)
-
-if [ "$kind" = loose ]; then
-  # Focus the pane in place on the outer client. This popup closes on its own
-  # when the script exits.
-  if [ -n "$parent" ]; then
-    tmux switch-client -c "$parent" -t "$session" 2>/dev/null
-  else
-    tmux switch-client -t "$session" 2>/dev/null
-  fi
-  tmux select-window -t "$pane" 2>/dev/null
-  tmux select-pane -t "$pane" 2>/dev/null
-  exit 0
+if [[ "$session" == cs-* ]]; then
+  # Move the outer client to the window the session was spawned from, then let
+  # cs.sh open the session in a popup over it.
+  origin="$(tmux show-option -qv -t "=$session:" @cs_origin 2>/dev/null)"
+  [ -n "$origin" ] && tmux switch-client -c "$client" -t "$origin" 2>/dev/null
+  printf '%s' "$session" >"$sel_file"
+else
+  tmux switch-client -c "$client" -t "$session" 2>/dev/null
 fi
-
-# Move the parent client to the window the session was launched from (best-effort),
-# focus the chosen Claude's own window inside that session, then resume it in THIS
-# popup over the top. Falls back to resuming over the current window when
-# origin/parent are unknown.
-origin=$(tmux show-options -qv -t "$session" @claude_origin 2>/dev/null)
-[ -n "$origin" ] && [ -n "$parent" ] &&
-  tmux switch-client -c "$parent" -t "$origin" 2>/dev/null
-
 tmux select-window -t "$pane" 2>/dev/null
 tmux select-pane -t "$pane" 2>/dev/null
-tmux attach-session -t "$session"
+exit 0
