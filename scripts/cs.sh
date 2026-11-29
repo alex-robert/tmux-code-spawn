@@ -7,7 +7,6 @@
 #   cs.sh size bigger|smaller <client>         cycle the current popup kind's size and reopen it
 #   cs.sh window next|previous <client>        close the popup and move the outer client's window
 #   cs.sh escape <client> <session> <last>     client-session-changed hook
-#   cs.sh bell <session>                       alert-bell hook
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=helpers.sh
@@ -55,7 +54,7 @@ spawn() {
     return
     ;;
   esac
-  # The window it was spawned from: the picker jumps back there, and bells are forwarded to it.
+  # The window it was spawned from: the picker jumps back there.
   tmux set-option -t "=$session:" @cs_origin "$(tmux display-message -p -c "$2" '#{window_id}')"
   open_popup "$2" "$session"
 }
@@ -100,16 +99,6 @@ escape)
   outer="$(outer_client "$4" "$2")"
   tmux detach-client -t "$2"
   [ -n "$outer" ] && tmux switch-client -c "$outer" -t "$3"
-  ;;
-bell)
-  # A bell in a popup session rings its origin window's pane, so tmux's bell
-  # machinery flags that window even though the session that rang is separate.
-  [[ "$2" == cs-* ]] || exit 0
-  origin="$(tmux show-option -qv -t "=$2:" @cs_origin 2>/dev/null)"
-  [ -n "$origin" ] || exit 0
-  [[ "$(tmux display-message -p -t "$origin" '#{session_name}' 2>/dev/null)" == cs-* ]] && exit 0
-  tty="$(tmux display-message -p -t "$origin" '#{pane_tty}' 2>/dev/null)"
-  [ -n "$tty" ] && printf '\a' 2>/dev/null >"$tty"
   ;;
 esac
 exit 0
