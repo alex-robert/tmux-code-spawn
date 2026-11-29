@@ -16,6 +16,7 @@ bind_option() {
 }
 
 bind_option @cs_claude_key 'key claude'
+bind_option @cs_claude_dir_key 'key claude-dir'
 bind_option @cs_float_key 'key float'
 bind_option @cs_nvim_key 'key nvim'
 bind_option @cs_claude_list_key 'list claude'

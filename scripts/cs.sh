@@ -2,6 +2,7 @@
 # tmux-code-spawn entry point, called from the key bindings and hooks.
 #
 #   cs.sh key <kind> <client>                  spawn <kind>, or its list from inside its own popup
+#                                              (claude-dir: a claude keyed on the directory, not the repo)
 #   cs.sh list <kind> <client>                 open the <kind> list
 #   cs.sh size bigger|smaller <client>         cycle the current popup kind's size and reopen it
 #   cs.sh window next|previous <client>        close the popup and move the outer client's window
@@ -38,8 +39,8 @@ spawn() {
   local path session cmd args
   path="$(tmux display-message -p -c "$2" '#{pane_current_path}')"
   case "$1" in
-  claude)
-    path="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$path")"
+  claude | claude-dir)
+    [ "$1" = claude ] && path="$(git -C "$path" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$path")"
     session="cs-claude-$(session_hash "$path")"
     cmd="$(get_tmux_option @cs_claude_command 'claude')"
     args="$(get_tmux_option @cs_claude_args '')"
