@@ -1,9 +1,0 @@
-{
-  "name": "tmux-code-spawn",
-  "description": "Companion hooks for tmux-code-spawn: ring the terminal bell when an agent needs you, and keep the picker's agent cache fresh.",
-  "version": "1.0.0",
-  "author": {
-    "name": "Alex Robert"
-  },
-  "homepage": "https://github.com/alex-robert/tmux-code-spawn"
-}
