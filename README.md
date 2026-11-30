@@ -5,6 +5,8 @@ Basically, a floating session manager and switcher, to orchestrate your modern a
 
 *Forked from [tmux-claude-hatch](https://github.com/craftzdog/tmux-claude-hatch) by Takuya Matsuyama.*
 
+![demo](assets/demo.gif)
+
 ## Features
 
 - Global picker for your Claude Code sessions, with live status (`working` / `waiting` / `idle`) and live preview
@@ -17,6 +19,12 @@ Basically, a floating session manager and switcher, to orchestrate your modern a
 - Quick kill an agent or a float from the picker with `ctrl+x`
 - Resize cycle (60/80/95%) for all kinds of popup sessions (agents, floats)
 - Handle window navigation gracefully: using your next / previous window keybinds closes the popup and moves the outer window.
+
+| Agent popup                                 | Agent picker                                  |
+| ------------------------------------------- | --------------------------------------------- |
+| ![agent popup](assets/agent-popup.png)      | ![agent picker](assets/claude-picker.png)     |
+| **Float**                                   | **Nvim picker**                               |
+| ![float](assets/float.png)                  | ![nvim picker](assets/nvim-picker.png)        |
 
 Popup sessions are named `cs-<kind>-<id>` (`cs-claude-<hash>`, `cs-float-<parent session>`), so a single `cs-` entry hides them from session pickers like *sesh*.
 
