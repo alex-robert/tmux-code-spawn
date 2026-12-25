@@ -70,14 +70,16 @@ toggle() {
 }
 
 # list <kind> <client> <pane>
-# The picker opens over the shown panes, and what it picks is stacked on top of them. A
-# parked pane picked is shown in the window it was last shown in, or else the current one.
+# The picker is a modal float over the shown panes (-K: even the prefix goes to fzf, -A: above
+# a zoomed pane), and what it picks is stacked on top of them. A parked pane picked is shown
+# in the window it was last shown in, or else the current one.
 list() {
   local sel pane win session origin
   win="$(tmux display-message -p -t "$3" '#{window_id}')"
   sel="$(mktemp)"
-  tmux display-popup -c "$2" -w 80% -h 80% -T "$(get_tmux_option "@cs_$1_list_title" " $1 ")" \
-    -E "$DIR/picker.sh $1 '$2' '$sel'"
+  # shellcheck disable=SC2086 # deliberate split of the geometry args
+  tmux new-pane -W -O -K -A -t "$win" $FLOAT_GEO -T "$(get_tmux_option "@cs_$1_list_title" " $1 ")" \
+    "$DIR/picker.sh $1 '$2' '$sel'"
   pane="$(cat "$sel")"
   rm -f "$sel"
   [ -n "$pane" ] || return 0

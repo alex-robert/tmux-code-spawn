@@ -60,6 +60,8 @@ copy_to_clipboard() {
 }
 
 STORE=cs-store
+# new-pane geometry of a new float or picker: centered at 80% of the window.
+FLOAT_GEO='-x 80% -y 80% -X 10% -Y 10%'
 # Pane location formats for the pickers: a parked pane shows as `parked` and copies as its
 # pane id, since its place in the store means nothing to the user.
 # shellcheck disable=SC2034 # used by the scripts sourcing this file
@@ -108,7 +110,7 @@ float_geometry() {
   local geo
   geo="$(tmux display-message -p -t "$1" '#{@cs_geometry}')"
   [ -n "$geo" ] || {
-    printf '%s' '-x 80% -y 80% -X 10% -Y 10%'
+    printf '%s' "$FLOAT_GEO"
     return
   }
   tmux display-message -p -t "$2" '#{window_width} #{window_height} #{pane-border-lines}' |
@@ -131,7 +133,7 @@ spawn_float() {
     tmux display-message "tmux-code-spawn: $3 no longer exists"
     return 1
   }
-  pane="$(new_float "$4" '-x 80% -y 80% -X 10% -Y 10%' -c "$3" ${5:+"$5"})" || return
+  pane="$(new_float "$4" "$FLOAT_GEO" -c "$3" ${5:+"$5"})" || return
   tmux set-option -p -t "$pane" @cs_kind "$1" \; \
     set-option -p -t "$pane" @cs_id "$2" \; \
     set-option -p -t "$pane" @cs_origin "$4" \; \

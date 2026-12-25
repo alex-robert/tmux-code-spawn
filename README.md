@@ -16,7 +16,7 @@ Basically, a floating pane manager and switcher, to orchestrate your modern agen
   - Same smart jump mechanics as agent picker
 - A picker to switch to any running nvim instance
 - Quick kill an agent or a float from the picker with `ctrl+x`
-- Floating panes, not popups: non-modal, resized and moved with the native tmux bindings and the mouse, and no nested tmux client
+- Floating panes, not popups: non-modal, resized and moved with the native tmux bindings and the mouse, and no nested tmux client. Pickers are modal floating panes
 
 | Agent float                                 | Agent picker                                  |
 | ------------------------------------------- | --------------------------------------------- |
@@ -117,7 +117,7 @@ The title goes in the pane option `@cs_title` rather than the pane title, which 
 set -g pane-border-format ' #{?#{@cs_title},#{@cs_title},#{pane_title}} '
 ```
 
-Pickers stay popups, with the global `popup-border-lines` style.
+Pickers are modal floating panes with the same border style, their title in the pane title. While a picker is open every key goes to fzf, the prefix included.
 
 ## Customizations
 
