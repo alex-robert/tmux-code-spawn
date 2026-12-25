@@ -10,7 +10,7 @@
 # is what lets several Claudes in one project (same cwd, same session, different
 # windows) each get a row of their own.
 #
-#   Row: pane_id \t pid \t loc \t icon \t age \t loc \t path   (see picker.sh)
+#   Row: pane_id \t pid \t loc \t icon \t age \t spot \t path   (see picker.sh)
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=helpers.sh
@@ -73,12 +73,12 @@ render() {
     TZ=UTC LC_ALL=C ps -o pid=,tty=,lstart= -p "$(printf '%s\n' "$1" | cut -f1 | paste -sd, -)" 2>/dev/null |
       awk '{ print "P\t" $1 "\t" $2 "\t" $3 " " $4 " " $5 " " $6 " " $7 }'
     [ -r /proc/self/stat ] && proc_starts "$1"
-    tmux list-panes -a -F $'T\t#{pane_tty}\t#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null
+    tmux list-panes -a -F "T"$'\t'"#{pane_tty}"$'\t'"#{pane_id}"$'\t'"$LOC_FMT"$'\t'"$SPOT_FMT" 2>/dev/null
     printf '%s\n' "$1" | sed $'s/^/A\t/'
   } | awk -F'\t' -v verify="$2" -v now="$(date +%s)" -v home="$HOME" '
     $1 == "P" { tty_of[$2] = $3; start[$2] = $4; next }
     $1 == "S" { start[$2] = $3; next }
-    $1 == "T" { sub(/^\/dev\//, "", $2); pane[$2] = $3; loc[$2] = $4; next }
+    $1 == "T" { sub(/^\/dev\//, "", $2); pane[$2] = $3; loc[$2] = $4; spot[$2] = $5; next }
     $1 == "A" && $2 != "" {
       if (verify) {
         if ($3 == "" || $4 == "" || $5 == "" || $7 == "") { bad = 1; exit }
@@ -105,7 +105,7 @@ render() {
       if (index(path, home) == 1) path = "~" substr(path, length(home) + 1)
 
       printf "%d\t%s\t%s\t%s\t%s\t%s\t%5s\t%s\t%s\n",
-        secs, rank, pane[tty], $2, loc[tty], icon, age, loc[tty], path
+        secs, rank, pane[tty], $2, loc[tty], icon, age, spot[tty], path
     }
     END { exit (bad || !live) }
   ' | sort -t$'\t' $sort_keys | cut -f3-

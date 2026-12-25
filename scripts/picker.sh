@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # fzf picker over panes, one mode per kind.
 #
-#   picker.sh <mode> <client> <sel-file>   interactive. A pane in a popup session
-#                                          writes that session to <sel-file> for
-#                                          cs.sh to open; any other is focused on <client>
+#   picker.sh <mode> <client> <sel-file>   interactive. A code-spawn pane is written
+#                                          to <sel-file> for cs.sh to show; any other
+#                                          is focused on <client>
 #   picker.sh --list <mode>                print the rows and refresh the cache
 #   picker.sh --preview <pane>             capture <pane> without trailing blank lines,
 #                                          which would leave fzf's `follow` on padding
@@ -24,15 +24,16 @@ rows_claude() {
 rows_nvim() {
   awk -v OFS='\t' -v home="$HOME" '
     NR == FNR { if ($2 ~ /(^|\/)nvim$/) tty["/dev/" $1]; next }
-    $1 in tty { sub("^" home, "~", $4); print $2, "", $3, $3, $4 }
+    $1 in tty { sub("^" home, "~", $5); print $2, "", $3, $4, $5 }
   ' <(ps -axo tty=,args=) FS='\t' \
-    <(tmux list-panes -a -F $'#{pane_tty}\t#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{pane_current_path}')
+    <(tmux list-panes -a -F "#{pane_tty}"$'\t'"#{pane_id}"$'\t'"$LOC_FMT"$'\t'"$SPOT_FMT"$'\t'"#{pane_current_path}")
 }
 
+# Shown and parked alike. Columns: the session it belongs to, where it is, its path.
 rows_float() {
-  tmux list-panes -a -f '#{&&:#{m:cs-float-*,#{session_name}},#{&&:#{window_active},#{pane_active}}}' \
-    -F $'#{pane_id}\t#{session_name}\t#{session_name}:#{window_index}.#{pane_index}\t#{s/^cs-float-//:session_name}\t#{pane_current_path}' |
-    awk -F'\t' -v OFS='\t' -v home="$HOME" '{ sub("^" home, "~", $5); print }'
+  tmux list-panes -a -f '#{==:#{@cs_kind},float}' \
+    -F "#{pane_id}"$'\t'"#{pane_id}"$'\t'"$LOC_FMT"$'\t'"#{@cs_id}"$'\t'"$SPOT_FMT"$'\t'"#{pane_current_path}" |
+    awk -F'\t' -v OFS='\t' -v home="$HOME" '{ sub("^" home, "~", $6); print }'
 }
 
 case "${1:-}" in
@@ -58,10 +59,11 @@ case "${1:-}" in
   exit 0
   ;;
 --kill)
-  # A popup session dies with its last pane, a loose pane keeps the shell that hosted Claude.
+  # Killing the pid keeps the shell of a loose pane that hosted Claude; a code-spawn pane
+  # runs Claude itself, so it closes, and a parked one takes its store window along.
   [ -n "${3:-}" ] || exit 0
   [ "$2" = claude ] && kill "$3"
-  [ "$2" = float ] && tmux kill-session -t "=$3"
+  [ "$2" = float ] && tmux kill-pane -t "$3"
   exit 0
   ;;
 esac
@@ -108,17 +110,11 @@ sel=$("${list_cmd[@]}" | fzf --ansi --delimiter='\t' --with-nth=4.. \
 
 [ -n "$sel" ] || exit 0
 pane="${sel%%$'\t'*}"
-session="$(tmux display-message -p -t "$pane" '#{session_name}' 2>/dev/null)"
 
-if [[ "$session" == cs-* ]]; then
-  # Move the outer client to the window the session was spawned from, then let
-  # cs.sh open the session in a popup over it.
-  origin="$(tmux show-option -qv -t "=$session:" @cs_origin 2>/dev/null)"
-  [ -n "$origin" ] && tmux switch-client -c "$client" -t "$origin" 2>/dev/null
-  printf '%s' "$session" >"$sel_file"
-else
-  tmux switch-client -c "$client" -t "$session" 2>/dev/null
-fi
-tmux select-window -t "$pane" 2>/dev/null
-tmux select-pane -t "$pane" 2>/dev/null
+# A code-spawn pane is shown or jumped to by cs.sh, once the popup is gone.
+[ -n "$(tmux display-message -p -t "$pane" '#{@cs_kind}' 2>/dev/null)" ] && {
+  printf '%s' "$pane" >"$sel_file"
+  exit 0
+}
+tmux switch-client -c "$client" -t "$pane" \; select-window -t "$pane" \; select-pane -t "$pane" 2>/dev/null
 exit 0

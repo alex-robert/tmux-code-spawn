@@ -1,7 +1,7 @@
 # tmux-code-spawn
 
-A tmux plugin that spawns popups per session: code agent per repository or per directory, float terminal, and fzf pickers to jump between agents, floats and running nvim instances.
-Basically, a floating session manager and switcher, to orchestrate your modern agentic developer workflow.
+A tmux plugin that spawns floating panes: code agent per repository or per directory, float terminal per session, and fzf pickers to jump between agents, floats and running nvim instances.
+Basically, a floating pane manager and switcher, to orchestrate your modern agentic developer workflow.
 
 *Forked from [tmux-claude-hatch](https://github.com/craftzdog/tmux-claude-hatch) by Takuya Matsuyama.*
 
@@ -10,27 +10,26 @@ Basically, a floating session manager and switcher, to orchestrate your modern a
 ## Features
 
 - Global picker for your Claude Code sessions, with live status (`working` / `waiting` / `idle`) and live preview
-  - Launches or reattaches the agent for the current repo with `@cs_claude_key`, current directory with `@cs_claude_dir_key`
-  - Smart jump: selecting an agent switches your client to the window it was launched from, then resumes it in a popup over it.
-- Global picker to retrieve your throw-away floating terminals
+  - Launches, shows or hides the agent for the current repo with `@cs_claude_key`, current directory with `@cs_claude_dir_key`
+  - Smart jump: selecting a hidden agent switches your client to the window it was last shown in, and shows it there
+- Global picker to retrieve your throw-away floating terminals, hidden or shown
   - Same smart jump mechanics as agent picker
 - A picker to switch to any running nvim instance
-  - Smart jump again (but no popup involved here)
 - Quick kill an agent or a float from the picker with `ctrl+x`
-- Resize cycle (60/80/95%) for all kinds of popup sessions (agents, floats)
-- Handle window navigation gracefully: using your next / previous window keybinds closes the popup and moves the outer window.
+- Floating panes, not popups: non-modal, resized and moved with the native tmux bindings and the mouse, and no nested tmux client
 
-| Agent popup                                 | Agent picker                                  |
+| Agent float                                 | Agent picker                                  |
 | ------------------------------------------- | --------------------------------------------- |
-| ![agent popup](assets/agent-popup.png)      | ![agent picker](assets/claude-picker.png)     |
+| ![agent float](assets/agent-popup.png)      | ![agent picker](assets/claude-picker.png)     |
 | **Float**                                   | **Nvim picker**                               |
 | ![float](assets/float.png)                  | ![nvim picker](assets/nvim-picker.png)        |
 
-Popup sessions are named `cs-<kind>-<id>` (`cs-claude-<hash>`, `cs-float-<parent session>`), so a single `cs-` entry hides them from session pickers like *sesh*.
+A code-spawn pane is identified by its pane options `@cs_kind` (`claude`, `float`) and `@cs_id` (a hash of the repo or directory path, or the parent session).
+Hidden panes are parked in a background session `cs-store`, never attached: a single `cs-` entry hides it from session pickers like *sesh*.
 
 ## Prerequisites
 
-- tmux >= 3.2, bash, macOS or Linux
+- tmux >= 3.8 (floating panes), bash, macOS or Linux
 - [fzf](https://github.com/junegunn/fzf) for the pickers
 - [jq](https://jqlang.org/) and [Claude Code](https://claude.com/claude-code) >= 2.1.139 for the `claude` kind
 
@@ -52,42 +51,42 @@ set -g @plugin 'alex-robert/tmux-code-spawn'   # tpm
 **No key is bound unless its option is set.**
 Key options are read when the plugin loads: set them before tpm's `run` line, or before your `run-shell` line for a manual clone.
 
-### Resize and window navigation
+**`prefix + d` is rebound**: it hides a code-spawn pane, and detaches as usual anywhere else. Set `@cs_park_key` to move it to another key, or to `''` to keep tmux's own binding.
 
-These are not bound by the plugin, wire them yourself through `@cs_script` (the `-n` ones override vim-tmux-navigator style bindings):
+### Upgrading from the popup version
 
-```tmux
-bind -r j if-shell -F '#{m:cs-*,#S}' \
-  "run-shell \"#{@cs_script} size smaller '#{q:client_name}'\"" \
-  "resize-pane -D 2"
-bind -r k if-shell -F '#{m:cs-*,#S}' \
-  "run-shell \"#{@cs_script} size bigger '#{q:client_name}'\"" \
-  "resize-pane -U 2"
-bind -n C-h if -F '#{m:cs-*,#S}' "run-shell \"#{@cs_script} window previous '#{q:client_name}'\"" previous-window
-bind -n C-l if -F '#{m:cs-*,#S}' "run-shell \"#{@cs_script} window next '#{q:client_name}'\"" next-window
-```
+- Run `tmux kill-server`: the old version installed a `client-session-changed` hook that a config reload does not remove, and its `cs-claude-*` / `cs-float-*` sessions are not picked up
+- `@cs_*_size_idx` and `@cs_script` are gone, so are the `size` and `window` commands: drop the bindings that used them, resize floats with the native bindings and the mouse, navigate windows with plain `previous-window` / `next-window`
 
 ## Usage
 
-**kind** means what runs in the popup. Two kinds of sessions are implemented: `claude` and `float`.
+**kind** means what runs in the floating pane. Two kinds are implemented: `claude` and `float`.
 Pickers have a third kind: `nvim`.
 
-| Key                                      | Action                                                 |
-| ---------------------------------------- | ------------------------------------------------------ |
-| `@cs_<kind>_key`, regular pane           | Spawn the kind popup                                   |
-| `@cs_<kind>_key`, inside same kind popup | Close the popup and open the kind's picker             |
-| `@cs_<kind>_key`, other kind popup       | Close it and spawn the kind on the outer client        |
-| `@cs_claude_dir_key`                     | Same as `@cs_claude_key`, keyed on the directory instead of the repo root |
-| `@cs_<kind>_list_key`                    | Open the kind's picker (`claude`, `float`, `nvim`)     |
-| `prefix` + `d`                           | Detach: close the popup, what runs inside keeps running |
+A code-spawn pane is either shown, floating in a window, or hidden (parked in `cs-store`). Hiding keeps the process running, and the pane comes back with its size and position (clamped to the window it is shown in). `ctrl-x` in a picker or `kill-pane` destroys it.
+
+| Key                                       | Action                                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------- |
+| `@cs_<kind>_key`, not created yet         | Spawn it, floating in the current window                                  |
+| `@cs_<kind>_key`, hidden                  | Show it in the current window                                             |
+| `@cs_<kind>_key`, shown in this window    | Focus it and bring it to the front                                        |
+| `@cs_<kind>_key`, shown in another window | Jump to that window                                                       |
+| `@cs_<kind>_key`, focused on it           | Hide it                                                                   |
+| `@cs_claude_dir_key`                      | Same as `@cs_claude_key`, keyed on the directory instead of the repo root |
+| `@cs_<kind>_list_key`                     | Open the kind's picker (`claude`, `float`, `nvim`)                        |
+| `prefix` + `d` (`@cs_park_key`)           | Hide the focused code-spawn pane, whatever its kind, detach anywhere else |
+
+Floats stack: spawning or showing one, or picking one in a picker, puts it on top of the floats already shown. Cancelling a picker leaves them as they were.
+
+Several clients on the same window all see a shown pane, and a pane has one place at a time: there is no per-client view like a popup had.
 
 In a picker:
 
 | Key      | Action                                                                        |
 | -------- | ----------------------------------------------------------------------------- |
-| `enter`  | Jump: a pane in a popup session reopens that popup, any other pane is focused |
+| `enter`  | Jump: a hidden pane is shown (smart jump), a shown one or any other pane is focused |
 | `ctrl-x` | Kill the agent or the float (not available for nvim)                          |
-| `ctrl-y` | Copy the location (e.g. `cs-claude-88074b0e:0.0`) and close                   |
+| `ctrl-y` | Copy the location (e.g. `main:1.2`, or the pane id `%42` for a hidden pane) and close |
 
 ## Options and defaults
 
@@ -98,22 +97,27 @@ set -g @cs_claude_list_key   ''
 set -g @cs_float_key         ''
 set -g @cs_float_list_key    ''
 set -g @cs_nvim_list_key     ''
-set -g @cs_claude_command    'claude'   # command run in new agent sessions
+set -g @cs_park_key          'd'        # hide key, see above
+set -g @cs_claude_command    'claude'   # command run in new agent panes
 set -g @cs_claude_args       ''         # extra args, e.g. '--dangerously-skip-permissions'
 set -g @cs_claude_sort       'status'   # agent order: 'status' or 'recent'
-set -g @cs_claude_title      ''         # popup titles, empty for none
+set -g @cs_claude_title      ''         # pane titles in @cs_title, see below
 set -g @cs_float_title       ''
 set -g @cs_claude_list_title ' claude ' # picker titles
 set -g @cs_float_list_title  ' float '
 set -g @cs_nvim_list_title   ' nvim '
-set -g @cs_claude_size_idx   '1'        # size per kind in the 60/80/95% cycle
-set -g @cs_float_size_idx    '1'
-set -g @cs_nvim_size_idx     '1'
 set -g @cs_fzf_options       ''         # extra fzf options for every picker
 set -g @cs_picker_cache      'on'       # paint the first frame from a cache
 ```
 
-Popups use the global `popup-border-lines` style.
+Floating panes use the pane border options: `pane-border-lines`, and `pane-border-status` (`top-floating` or `bottom-floating` to show it on floating panes only).
+The title goes in the pane option `@cs_title` rather than the pane title, which Claude overwrites. Show it from your `pane-border-format`:
+
+```tmux
+set -g pane-border-format ' #{?#{@cs_title},#{@cs_title},#{pane_title}} '
+```
+
+Pickers stay popups, with the global `popup-border-lines` style.
 
 ## Customizations
 
@@ -138,7 +142,7 @@ set -g @cs_fzf_options "\
 - No bell (I personally use peon-ping)
 - I've basically reused the smart jump and picker config, and put my custom float and nvim picker in a single place
 - Agents keyed on the repo root, or the directory with `@cs_claude_dir_key`
-- Popup resize and window navigation
+- Floating panes instead of popups: no nested client, hidden agents parked in a background session
 
 ## License
 

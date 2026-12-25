@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Shared helpers for tmux-code-spawn.
 
-SIZES=(60 80 95)
-
 # get_tmux_option <option-name> <default>
 # The global option value, or the default when unset. An option set to '' stays empty.
 get_tmux_option() {
@@ -61,80 +59,100 @@ copy_to_clipboard() {
   tmux set-buffer -w -- "$1" 2>/dev/null
 }
 
-# client_session <client>
-client_session() {
-  tmux display-message -p -c "$1" '#{client_session}' 2>/dev/null
+STORE=cs-store
+# Pane location formats for the pickers: a parked pane shows as `parked` and copies as its
+# pane id, since its place in the store means nothing to the user.
+# shellcheck disable=SC2034 # used by the scripts sourcing this file
+LOC_FMT="#{?#{==:#{session_name},$STORE},#{pane_id},#{session_name}:#{window_index}.#{pane_index}}"
+# shellcheck disable=SC2034
+SPOT_FMT="#{?#{==:#{session_name},$STORE},parked,#{session_name}:#{window_index}.#{pane_index}}"
+
+# ensure_store
+# The session holding parked panes. Its first window keeps it alive once every pane is shown.
+ensure_store() {
+  tmux has-session -t "=$STORE" 2>/dev/null || tmux new-session -d -s "$STORE" -n _keep
 }
 
-# popup_kind <session>
-# 'claude' for cs-claude-*, 'float' for cs-float-*, empty outside a popup session.
-popup_kind() {
-  [[ "$1" == cs-*-* ]] || return 0
-  local rest="${1#cs-}"
-  printf '%s' "${rest%%-*}"
+# cs_locked <command...>
+# Runs <command> under a server-wide lock, so two calls cannot both create the same pane.
+# ponytail: a SIGKILL inside the lock leaves it held until the server restarts.
+cs_locked() {
+  local rc
+  tmux wait-for -L cs-lock
+  "$@"
+  rc=$?
+  tmux wait-for -U cs-lock
+  return "$rc"
 }
 
-# popup <client> <kind> <title> <command>
-# display-popup on <client> at <kind>'s size in the cycle. Right after another popup
-# closed, tmux rejects a new one mid-teardown (it returns at once), so a fast
-# failure is retried. A popup that opened blocks while in use.
-popup() {
-  local pct before rc args
-  pct="${SIZES[$(get_tmux_option "@cs_$2_size_idx" 1)]}%"
-  args=(-c "$1" -xC -yC -w "$pct" -h "$pct")
-  [ -n "$3" ] && args+=(-T "$3")
-  for _ in $(seq 1 40); do
-    before=$SECONDS
-    tmux display-popup "${args[@]}" -E "$4"
-    rc=$?
-    { [ "$rc" -eq 0 ] || [ $((SECONDS - before)) -ge 1 ]; } && return "$rc"
-    sleep 0.1
-  done
+# find_cs_pane <kind> <id>
+# Filtered in awk: an id can be a session name, unsafe inside a tmux format.
+find_cs_pane() {
+  tmux list-panes -a -F $'#{pane_id}\t#{@cs_kind}\t#{@cs_id}' 2>/dev/null |
+    awk -F'\t' -v k="$1" -v i="$2" '$2 == k && $3 == i { print $1; exit }'
 }
 
-# ensure_session <name> <dir> [command]
-ensure_session() {
-  tmux has-session -t "=$1" 2>/dev/null && return 0
-  [ -d "$2" ] || {
-    tmux display-message "tmux-code-spawn: $2 no longer exists"
+# new_float <window> <geometry> [new-pane args...]
+# Prints the id of a new floating pane. <geometry> is split into the new-pane size and position args.
+new_float() {
+  local win="$1" geo="$2"
+  shift 2
+  # shellcheck disable=SC2086 # deliberate split of the geometry args
+  tmux new-pane -d -P -F '#{pane_id}' -t "$win" $geo "$@"
+}
+
+# float_geometry <pane> <window>
+# The geometry <pane> was parked with, clamped to <window>, else centered at 80%. The saved
+# one is the inner size from the formats, new-pane takes the outer one: border included.
+float_geometry() {
+  local geo
+  geo="$(tmux display-message -p -t "$1" '#{@cs_geometry}')"
+  [ -n "$geo" ] || {
+    printf '%s' '-x 80% -y 80% -X 10% -Y 10%'
+    return
+  }
+  tmux display-message -p -t "$2" '#{window_width} #{window_height} #{pane-border-lines}' |
+    awk -v geo="$geo" '{
+      split(geo, g, " ")
+      b = ($3 == "none") ? 0 : 1
+      w = g[3] + 2 * b; if (w > $1) w = $1
+      h = g[4] + 2 * b; if (h > $2) h = $2
+      x = g[1] - b; if (x > $1 - w) x = $1 - w; if (x < 0) x = 0
+      y = g[2] - b; if (y > $2 - h) y = $2 - h; if (y < 0) y = 0
+      printf "-x %d -y %d -X %d -Y %d", w, h, x, y
+    }'
+}
+
+# spawn_float <kind> <id> <dir> <window> [command]
+# Creates and focuses a code-spawn pane in <window>. @cs_origin is the window it was last shown in.
+spawn_float() {
+  local pane
+  [ -d "$3" ] || {
+    tmux display-message "tmux-code-spawn: $3 no longer exists"
     return 1
   }
-  tmux new-session -d -s "$1" -c "$2" ${3:+"$3"} &&
-    tmux set-option -t "=$1:" status off &&
-    tmux set-option -t "=$1:" detach-on-destroy on
+  pane="$(new_float "$4" '-x 80% -y 80% -X 10% -Y 10%' -c "$3" ${5:+"$5"})" || return
+  tmux set-option -p -t "$pane" @cs_kind "$1" \; \
+    set-option -p -t "$pane" @cs_id "$2" \; \
+    set-option -p -t "$pane" @cs_origin "$4" \; \
+    set-option -p -t "$pane" @cs_title "$(get_tmux_option "@cs_$1_title" '')" \; \
+    select-pane -t "$pane"
 }
 
-# open_popup <client> <session>
-# Shows <session> in a popup on <client>, recorded as its outer client.
-open_popup() {
-  tmux set-option -t "=$2:" @cs_outer "$1"
-  local kind
-  kind="$(popup_kind "$2")"
-  popup "$1" "$kind" "$(get_tmux_option "@cs_${kind}_title" '')" "tmux attach-session -t '=$2'"
+# show_float <pane> <window>
+# Swaps a parked <pane> with a placeholder float: unlike join-pane, it leaves the tiled layout alone.
+show_float() {
+  local ph
+  ph="$(new_float "$2" "$(float_geometry "$1" "$2")" cat)" || return
+  tmux swap-pane -d -s "$1" -t "$ph" && tmux select-pane -t "$1" \; set-option -p -t "$1" @cs_origin "$2"
+  tmux kill-pane -t "$ph"
 }
 
-# outer_client <session> [inner-client]
-# The real client behind a popup on <session>: the one that opened it, or else any
-# client outside a popup session.
-outer_client() {
-  local recorded
-  recorded="$(tmux show-option -qv -t "=$1:" @cs_outer 2>/dev/null)"
-  tmux list-clients -F $'#{client_name}\t#{client_session}' 2>/dev/null |
-    awk -F'\t' -v me="${2:-}" -v rec="$recorded" '
-      $1 == me || $2 ~ /^cs-/ { next }
-      $1 == rec { hit = $1 }
-      !any { any = $1 }
-      END { print hit ? hit : any }'
-}
-
-# close_popup <inner-client>
-# Detaches the popup's client and waits past the teardown, so the outer client can
-# show the next popup. One opened during the teardown never receives input.
-close_popup() {
-  tmux detach-client -t "$1"
-  for _ in $(seq 1 100); do
-    tmux list-clients -F '#{client_name}' 2>/dev/null | grep -qxF "$1" || break
-    sleep 0.05
-  done
-  sleep 0.1
+# park_float <pane>
+# A floating <pane> keeps its geometry in @cs_geometry for the next show: break-pane drops it.
+park_float() {
+  ensure_store || return
+  tmux set-option -F -p -t "$1" @cs_geometry \
+    '#{?pane_floating_flag,#{pane_left} #{pane_top} #{pane_width} #{pane_height},#{@cs_geometry}}'
+  tmux break-pane -d -s "$1" -t "=$STORE:"
 }
