@@ -62,6 +62,8 @@ copy_to_clipboard() {
 STORE=cs-store
 # new-pane geometry of a new float or picker: centered at 80% of the window.
 FLOAT_GEO='-x 80% -y 80% -X 10% -Y 10%'
+# shellcheck disable=SC2034 # used by cs.sh
+CHOOSE_GEO='-x 40% -y 40% -X 30% -Y 30%'
 # Pane location formats for the pickers: a parked pane shows as `parked` and copies as its
 # pane id, since its place in the store means nothing to the user.
 # shellcheck disable=SC2034 # used by the scripts sourcing this file

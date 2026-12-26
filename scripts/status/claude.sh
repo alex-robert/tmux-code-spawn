@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Emit one picker row per running Claude that lives in a tmux pane.
+# Status helper for Claude Code: one line per running Claude, see the contract in picker.sh.
 #
 # Claude self-reports its status: each session writes its own state to disk. We
 # read those files, falling back to `claude agents --json`. So this needs no
@@ -12,8 +12,8 @@
 #
 #   Row: pane_id \t pid \t loc \t icon \t age \t spot \t path   (see picker.sh)
 set -uo pipefail
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=helpers.sh
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../helpers.sh
 . "$DIR/helpers.sh"
 
 # session_recs
@@ -57,8 +57,8 @@ proc_starts() {
 }
 
 # render <recs> <verify>
-# Tagged streams into one awk: pid->tty+start, tty->pane, and the agents. One `ps`
-# serves both joins, which matters on macOS where each call costs over 100ms.
+# Tagged streams into one awk: pid->tty+start, and the agents. One `ps` serves the
+# join and the check, which matters on macOS where each call costs over 100ms.
 #
 # With <verify> set, the recs came from the session files and liveness is on us -
 # ctrl-x kills the pid on the row. A crashed Claude leaves its file behind and the
@@ -73,53 +73,22 @@ render() {
     TZ=UTC LC_ALL=C ps -o pid=,tty=,lstart= -p "$(printf '%s\n' "$1" | cut -f1 | paste -sd, -)" 2>/dev/null |
       awk '{ print "P\t" $1 "\t" $2 "\t" $3 " " $4 " " $5 " " $6 " " $7 }'
     [ -r /proc/self/stat ] && proc_starts "$1"
-    tmux list-panes -a -F "T"$'\t'"#{pane_tty}"$'\t'"#{pane_id}"$'\t'"$LOC_FMT"$'\t'"$SPOT_FMT" 2>/dev/null
     printf '%s\n' "$1" | sed $'s/^/A\t/'
-  } | awk -F'\t' -v verify="$2" -v now="$(date +%s)" -v home="$HOME" '
+  } | awk -F'\t' -v verify="$2" '
     $1 == "P" { tty_of[$2] = $3; start[$2] = $4; next }
     $1 == "S" { start[$2] = $3; next }
-    $1 == "T" { sub(/^\/dev\//, "", $2); pane[$2] = $3; loc[$2] = $4; spot[$2] = $5; next }
     $1 == "A" && $2 != "" {
       if (verify) {
         if ($3 == "" || $4 == "" || $5 == "" || $7 == "") { bad = 1; exit }
         gsub(/ +/, " ", $7)
-        if (start[$2] != $7) next             # stale file: dead, or the pid was recycled
+        if (start[$2] != $7) next   # stale file: dead, or the pid was recycled
       }
       live++
-
-      tty = tty_of[$2]
-      if (tty == "" || !(tty in pane)) next   # this Claude is not running inside tmux
-
-      if      ($3 == "waiting") { icon = "\033[33m●\033[0m waiting"; rank = 0 }  # yellow - needs input
-      else if ($3 == "idle")    { icon = "\033[32m●\033[0m idle   "; rank = 1 }  # green  - done, your turn
-      else if ($3 == "busy")    { icon = "\033[31m●\033[0m working"; rank = 3 }  # red    - busy, leave it
-      else                      { icon = "\033[90m●\033[0m   ?    "; rank = 2 }  # grey   - unrecognised status
-
-      secs = ($6 != "") ? now - $6 : 1e12   # unknown activity sorts last
-      mins = int(secs / 60)
-      if      ($6 == "")    age = "-"
-      else if (mins < 60)   age = mins "m"
-      else if (mins < 2880) age = int(mins / 60) "h"
-      else                  age = int(mins / 1440) "d"
-      path = $5
-      if (index(path, home) == 1) path = "~" substr(path, length(home) + 1)
-
-      printf "%d\t%s\t%s\t%s\t%s\t%s\t%5s\t%s\t%s\n",
-        secs, rank, pane[tty], $2, loc[tty], icon, age, spot[tty], path
+      if (tty_of[$2] != "") print tty_of[$2] "\t" $2 "\t" $3 "\t" $6
     }
     END { exit (bad || !live) }
-  ' | sort -t$'\t' $sort_keys | cut -f3-
-  # The age column mixes units ("5m", "3h", "2d"), so the sort runs on leading
-  # seconds and rank columns, cut off once they have served.
+  '
 }
-
-# status: rank asc (what needs you floats up), then age asc so whatever just went
-# idle sits at the top of its group. recent: age asc alone.
-if [ "$(get_tmux_option @cs_claude_sort 'status')" = recent ]; then
-  sort_keys='-k1,1n'
-else
-  sort_keys='-k2,2n -k1,1n'
-fi
 
 { recs="$(session_recs)" && out="$(render "$recs" 1)"; } ||
   { recs="$(cli_recs)" && out="$(render "$recs" '')"; } || exit 0

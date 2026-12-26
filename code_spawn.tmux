@@ -13,12 +13,11 @@ bind_option() {
   [ -n "$key" ] && tmux bind-key "$key" run-shell "$cs $2 '#{q:client_name}' '#{pane_id}'"
 }
 
-bind_option @cs_claude_key 'key claude'
-bind_option @cs_claude_dir_key 'key claude-dir'
+bind_option @cs_agent_key 'key agent'
 bind_option @cs_float_key 'key float'
-bind_option @cs_nvim_list_key 'list nvim'
-bind_option @cs_claude_list_key 'list claude'
+bind_option @cs_agent_list_key 'list agent'
 bind_option @cs_float_list_key 'list float'
+bind_option @cs_nvim_list_key 'list nvim'
 
 # Parks a code-spawn pane. Elsewhere the default `d` still detaches, any other key does nothing.
 park_key="$(get_tmux_option @cs_park_key 'd')"

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# fzf picker over panes, one mode per kind.
+# fzf picker over panes: agent, float and nvim modes, plus the spawn chooser.
 #
 #   picker.sh <mode> <client> <sel-file>   interactive. A code-spawn pane is written
 #                                          to <sel-file> for cs.sh to show; any other
-#                                          is focused on <client>
+#                                          is focused on <client>. In agent mode,
+#                                          ctrl-n turns it into the chooser
+#   picker.sh --choose <sel-file>          the spawn chooser: writes `+<agent> <repo|dir>`
 #   picker.sh --list <mode>                print the rows and refresh the cache
 #   picker.sh --preview <pane>             capture <pane> without trailing blank lines,
 #                                          which would leave fzf's `follow` on padding
 #   picker.sh --copy <text>                copy <text> to the clipboard
-#   picker.sh --kill <mode> <arg>          kill what a row stands for
+#   picker.sh --kill <arg>                 kill what a row stands for: a pane id or a pid
 #
 # Rows: pane_id \t kill-arg \t location \t displayed columns...
 set -uo pipefail
@@ -16,8 +18,87 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=helpers.sh
 . "$DIR/helpers.sh"
 
-rows_claude() {
-  "$DIR/agents.sh"
+# statuses
+# Every agent's status helper: @cs_<agent>_status, else the bundled status/<agent>.sh. A helper
+# prints one line per live agent, its tty as `ps` prints it, its last activity in epoch seconds
+# (empty when unknown) and a status of waiting, idle or busy:
+#   Line: tty \t pid \t status \t seen-at
+# picker.sh tags each line with the agent name.
+statuses() {
+  local agent helper
+  for agent in $(get_tmux_option @cs_agents 'claude vibe'); do
+    helper="$(get_tmux_option "@cs_${agent}_status" "$DIR/status/$agent.sh")"
+    [ -x "$helper" ] && "$helper" 2>/dev/null | awk -v a="$agent" '{ print a "\t" $0 }'
+  done
+}
+
+# Agent panes the plugin spawned, loose agents found by a process scan, and the statuses,
+# joined on the pane. The scan matches the basename of an agent's command, or of the script
+# an interpreter runs. A status names the kind of a loose agent, its pid is what ctrl-x kills.
+#   Row: pane_id \t kill-arg \t loc \t icon \t kind \t age \t spot \t path
+rows_agent() {
+  local agent cmd bases='' sort_keys='-k2,2n -k1,1n'
+  for agent in $(get_tmux_option @cs_agents 'claude vibe'); do
+    cmd="$(get_tmux_option "@cs_${agent}_command" "$agent")"
+    cmd="${cmd%% *}"
+    bases="$bases $agent=${cmd##*/}"
+  done
+  # status: rank asc (what needs you floats up), then age asc so whatever just went idle sits
+  # at the top of its group. recent: age asc alone.
+  [ "$(get_tmux_option @cs_agent_sort 'status')" = recent ] && sort_keys='-k1,1n'
+  awk -F'\t' -v OFS='\t' -v bases="$bases" -v home="$HOME" -v now="$(date +%s)" '
+    function base(s) { sub(/.*\//, "", s); return s }
+    function agent_pane(p) { return kind[p] != "" && kind[p] != "float" }
+    BEGIN {
+      n = split(bases, b, " ")
+      for (i = 1; i <= n; i++) { split(b[i], kv, "="); agent_of[kv[2]] = kv[1] }
+    }
+    FNR == 1 { f++ }
+    f == 1 { pane_of[$2] = $1; kind[$1] = $3; loc[$1] = $4; spot[$1] = $5; path[$1] = $6; order[++np] = $1; next }
+    f == 2 {
+      n = split($0, w, " ")
+      p = pane_of["/dev/" w[2]]
+      if (p == "" || p in scan) next
+      a = agent_of[base(w[3])]
+      if (a == "" && n > 3) a = agent_of[base(w[4])]
+      if (a != "") { scan[p] = a; pid[p] = w[1] }
+      next
+    }
+    {
+      p = pane_of["/dev/" $2]
+      if (p == "" || p in st) next
+      st[p] = $4; seen[p] = $5; scan[p] = $1; pid[p] = $3
+    }
+    END {
+      for (i = 1; i <= np; i++) {
+        p = order[i]
+        if (!agent_pane(p) && !(p in scan)) continue
+        has = p in st   # tested first: reading st[p] would create it
+        s = st[p]
+        if      (!has)           { icon = "\033[90m●\033[0m        "; rank = 2 }  # grey   - no status helper
+        else if (s == "waiting") { icon = "\033[33m●\033[0m waiting"; rank = 0 }  # yellow - needs input
+        else if (s == "idle")    { icon = "\033[32m●\033[0m idle   "; rank = 1 }  # green  - done, your turn
+        else if (s == "busy")    { icon = "\033[31m●\033[0m working"; rank = 3 }  # red    - busy, leave it
+        else                     { icon = "\033[90m●\033[0m   ?    "; rank = 2 }  # grey   - unrecognised status
+
+        secs = (seen[p] != "") ? now - seen[p] : 1e12   # unknown activity sorts last
+        mins = int(secs / 60)
+        if      (seen[p] == "") age = "-"
+        else if (mins < 60)     age = mins "m"
+        else if (mins < 2880)   age = int(mins / 60) "h"
+        else                    age = int(mins / 1440) "d"
+        dir = path[p]
+        if (index(dir, home) == 1) dir = "~" substr(dir, length(home) + 1)
+
+        print secs, rank, p, agent_pane(p) ? p : pid[p], loc[p], icon, (has || !agent_pane(p)) ? scan[p] : kind[p],
+          sprintf("%5s", age), spot[p], dir
+      }
+    }
+  ' <(tmux list-panes -a -F "#{pane_id}"$'\t'"#{pane_tty}"$'\t'"#{@cs_kind}"$'\t'"$LOC_FMT"$'\t'"$SPOT_FMT"$'\t'"#{pane_current_path}") \
+    <(ps -axo pid=,tty=,args=) <(statuses) |
+    sort -t$'\t' $sort_keys | cut -f3-
+  # The age column mixes units ("5m", "3h", "2d"), so the sort runs on leading seconds and rank
+  # columns, cut off once they have served.
 }
 
 # Joined on tty: pane_current_command misses an nvim spawned from yazi.
@@ -59,22 +140,25 @@ case "${1:-}" in
   exit 0
   ;;
 --kill)
-  # Killing the pid keeps the shell of a loose pane that hosted Claude; a code-spawn pane
-  # runs Claude itself, so it closes, and a parked one takes its store window along.
-  [ -n "${3:-}" ] || exit 0
-  [ "$2" = claude ] && kill "$3"
-  [ "$2" = float ] && tmux kill-pane -t "$3"
+  # Killing the pid keeps the shell of a loose pane that hosted an agent; a code-spawn pane
+  # is killed whole, and a parked one takes its store window along.
+  [ -n "${2:-}" ] || exit 0
+  if [ "${2#%}" != "$2" ]; then tmux kill-pane -t "$2"; else kill "$2"; fi
+  exit 0
+  ;;
+--choose)
+  sel=$(get_tmux_option @cs_agents 'claude vibe' | tr ' ' '\n' | awk 'NF { print $1 "\trepo"; print $1 "\tdir" }' |
+    FZF_DEFAULT_OPTS='' fzf --delimiter='\t' --reverse --cycle --header='enter: spawn')
+  [ -n "$sel" ] && printf '+%s %s' "${sel%%$'\t'*}" "${sel#*$'\t'}" >"${2:-/dev/null}"
   exit 0
   ;;
 esac
 
 mode="$1" client="$2" sel_file="$3"
-for tool in fzf $([ "$mode" = claude ] && echo jq); do
-  command -v "$tool" >/dev/null 2>&1 || {
-    tmux display-message "tmux-code-spawn: $tool is required for the picker"
-    exit 0
-  }
-done
+command -v fzf >/dev/null 2>&1 || {
+  tmux display-message "tmux-code-spawn: fzf is required for the picker"
+  exit 0
+}
 
 self="$DIR/picker.sh"
 export FZF_DEFAULT_OPTS='' CS_PICKER="$self" CS_MODE="$mode"
@@ -97,12 +181,16 @@ fi
 
 header='enter: jump · ctrl-x: kill · ctrl-y: copy'
 [ "$mode" = nvim ] && header='enter: jump · ctrl-y: copy'
+[ "$mode" = agent ] && {
+  header="$header · ctrl-n: new"
+  sync_opts+=(--bind "ctrl-n:become($self --choose '$sel_file')")
+}
 
 # The reload after a kill waits a beat so the process is gone when the rows are listed.
 sel=$("${list_cmd[@]}" | fzf --ansi --delimiter='\t' --with-nth=4.. \
   --reverse --cycle --header="$header" \
   --preview="$self --preview {1}" --preview-window='top,70%,follow' \
-  --bind="ctrl-x:execute-silent($self --kill $mode {2})+reload(sleep 0.3; $self --list $mode)" \
+  --bind="ctrl-x:execute-silent($self --kill {2})+reload(sleep 0.3; $self --list $mode)" \
   --bind="ctrl-y:execute-silent($self --copy {3})+abort" \
   --bind='change:first' \
   ${sync_opts[@]+"${sync_opts[@]}"} \
