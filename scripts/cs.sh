@@ -3,7 +3,7 @@
 #
 #   cs.sh key float <client> <pane>    toggle the float of <pane>'s session, <pane> being the
 #                                      client's current one: spawn, show, focus, jump to or hide it
-#   cs.sh key agent <client> <pane>    toggle the agent keyed on <pane>'s directory or repo, any
+#   cs.sh key agent <client> <pane>    toggle the agent keyed on <pane>'s working directory, any
 #                                      kind, else open the spawn chooser
 #   cs.sh list <mode> <client> <pane>  open the <mode> picker (agent, float, nvim)
 #   cs.sh park <pane>                  park <pane> if it is a code-spawn pane
@@ -63,22 +63,33 @@ toggle_float() {
   cs_locked toggle_pane float "$session" "$path" "$win" "$1" "$2"
 }
 
-# repo_root <dir>
-repo_root() {
-  git -C "$1" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$1"
+# work_dir <dir>
+# Outside a repo <dir> itself, else the nearest directory up to the repo root holding a module
+# marker, else the root. The walk stops once the path leaves the root, so an odd path cannot loop.
+work_dir() {
+  local root d="$1" m
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || {
+    printf '%s' "$1"
+    return
+  }
+  while [ "${d#"$root"/}" != "$d" ]; do
+    for m in $(get_tmux_option @cs_module_markers 'package.json Cargo.toml go.mod pyproject.toml'); do
+      [ -e "$d/$m" ] && {
+        printf '%s' "$d"
+        return
+      }
+    done
+    d="${d%/*}"
+  done
+  printf '%s' "$root"
 }
 
-# find_agent_pane <dir-id> <repo-id>
-# An agent pane of any kind keyed on the directory, else on the repo.
+# find_agent_pane <id>
+# An agent pane of any kind keyed on <id>.
 # ponytail: several agents on the same key -> the first listed wins, the picker reaches the others.
 find_agent_pane() {
   tmux list-panes -a -F $'#{pane_id}\t#{@cs_kind}\t#{@cs_id}' 2>/dev/null |
-    awk -F'\t' -v d="$1" -v r="$2" '
-      $2 == "" || $2 == "float" { next }
-      $3 == d { print $1; done = 1; exit }
-      $3 == r && alt == "" { alt = $1 }
-      END { if (!done && alt != "") print alt }
-    '
+    awk -F'\t' -v i="$1" '$2 != "" && $2 != "float" && $3 == i { print $1; exit }'
 }
 
 # toggle_agent <client> <pane>
@@ -89,20 +100,20 @@ toggle_agent() {
     $'#{window_id}\t#{pane_current_path}\t#{@cs_kind}')
   found="$2"
   [ -z "$kind" ] || [ "$kind" = float ] &&
-    found="$(find_agent_pane "$(session_hash "$path")" "$(session_hash "$(repo_root "$path")")")"
+    found="$(find_agent_pane "$(session_hash "$(work_dir "$path")")")"
   [ -n "$found" ] || return 2
   focus_pane "$found" "$win" "$1" "$2"
 }
 
-# spawn_agent <agent> <repo|dir> <client> <pane>
-# Toggles the <agent> keyed on <pane>'s repo or directory, spawning it from its options.
+# spawn_agent <agent> <client> <pane>
+# Toggles the <agent> keyed on <pane>'s working directory, spawning it from its options.
 spawn_agent() {
   local win path cmd args
-  IFS=$'\t' read -r win path < <(tmux display-message -p -t "$4" $'#{window_id}\t#{pane_current_path}')
-  [ "$2" = repo ] && path="$(repo_root "$path")"
+  IFS=$'\t' read -r win path < <(tmux display-message -p -t "$3" $'#{window_id}\t#{pane_current_path}')
+  path="$(work_dir "$path")"
   cmd="$(get_tmux_option "@cs_$1_command" "$1")"
   args="$(get_tmux_option "@cs_$1_args" '')"
-  cs_locked toggle_pane "$1" "$(session_hash "$path")" "$path" "$win" "$3" "$4" "$cmd${args:+ $args}"
+  cs_locked toggle_pane "$1" "$(session_hash "$path")" "$path" "$win" "$2" "$3" "$cmd${args:+ $args}"
 }
 
 # pick <window> <geometry> <title> <picker args...>
@@ -119,21 +130,26 @@ pick() {
 }
 
 # choose <client> <pane>
+# A single agent in @cs_agents is spawned without the chooser.
 choose() {
-  local sel
+  local sel agents
+  read -ra agents <<<"$(get_tmux_option @cs_agents 'claude vibe')"
+  [ "${#agents[@]}" -eq 1 ] && {
+    spawn_agent "${agents[0]}" "$1" "$2"
+    return
+  }
   sel="$(pick "$(tmux display-message -p -t "$2" '#{window_id}')" "$CHOOSE_GEO" ' spawn ' --choose)"
   [ -n "$sel" ] && picked "$sel" "$1" "$2"
 }
 
 # picked <selection> <client> <pane>
-# A selection is either `+<agent> <repo|dir>` from the chooser, or a pane. A code-spawn pane picked
+# A selection is either `+<agent>` from the chooser, or a pane. A code-spawn pane picked
 # is stacked on top of the shown ones; a parked one is shown in the window it was last shown in,
 # or else the current one.
 picked() {
   local win session origin
   [ "${1#+}" != "$1" ] && {
-    # shellcheck disable=SC2086 # deliberate split into agent and keying
-    spawn_agent ${1#+} "$2" "$3"
+    spawn_agent "${1#+}" "$2" "$3"
     return
   }
   win="$(tmux display-message -p -t "$3" '#{window_id}')"

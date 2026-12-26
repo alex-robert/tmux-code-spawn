@@ -5,7 +5,7 @@
 #                                          to <sel-file> for cs.sh to show; any other
 #                                          is focused on <client>. In agent mode,
 #                                          ctrl-n turns it into the chooser
-#   picker.sh --choose <sel-file>          the spawn chooser: writes `+<agent> <repo|dir>`
+#   picker.sh --choose <sel-file>          the spawn chooser: writes `+<agent>`
 #   picker.sh --list <mode>                print the rows and refresh the cache
 #   picker.sh --preview <pane>             capture <pane> without trailing blank lines,
 #                                          which would leave fzf's `follow` on padding
@@ -147,9 +147,9 @@ case "${1:-}" in
   exit 0
   ;;
 --choose)
-  sel=$(get_tmux_option @cs_agents 'claude vibe' | tr ' ' '\n' | awk 'NF { print $1 "\trepo"; print $1 "\tdir" }' |
-    FZF_DEFAULT_OPTS='' fzf --delimiter='\t' --reverse --cycle --header='enter: spawn')
-  [ -n "$sel" ] && printf '+%s %s' "${sel%%$'\t'*}" "${sel#*$'\t'}" >"${2:-/dev/null}"
+  sel=$(get_tmux_option @cs_agents 'claude vibe' | tr ' ' '\n' | awk NF)
+  [ "$(wc -l <<<"$sel")" -gt 1 ] && sel=$(FZF_DEFAULT_OPTS='' fzf --reverse --cycle --header='enter: spawn' <<<"$sel")
+  [ -n "$sel" ] && printf '+%s' "$sel" >"${2:-/dev/null}"
   exit 0
   ;;
 esac
