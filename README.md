@@ -17,11 +17,13 @@ Basically, a floating pane manager and switcher, to orchestrate your agentic dev
 - Global pickers to retrieve your floating terminals and running nvim instance
 - Quick kill an agent or a floating terminal from the picker
 
-| Agent float                                 | Agent picker                                  |
+| Spawn chooser                               | Agent float                                   |
 | ------------------------------------------- | --------------------------------------------- |
-| ![agent float](assets/agent-popup.png)      | ![agent picker](assets/claude-picker.png)     |
-| **Float**                                   | **Nvim picker**                               |
-| ![float](assets/float.png)                  | ![nvim picker](assets/nvim-picker.png)        |
+| ![spawn chooser](assets/spawn-chooser.png)  | ![agent float](assets/agent-float.png)        |
+| **Agent picker**                            | **Float**                                     |
+| ![agent picker](assets/agent-picker.png)    | ![float](assets/float.png)                    |
+| **Nvim picker**                             |                                               |
+| ![nvim picker](assets/nvim-picker.png)      |                                               |
 
 
 ## Prerequisites
