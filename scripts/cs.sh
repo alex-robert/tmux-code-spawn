@@ -118,9 +118,10 @@ spawn_agent() {
 
 # pick <window> <geometry> <title> <picker args...>
 # Runs the picker in a modal float over the shown panes (-K: even the prefix goes to fzf, -A:
-# above a zoomed pane) and prints what it selected.
+# above a zoomed pane) and prints what it selected. The geometry cascades when @cs_cascade is set.
 pick() {
-  local sel win="$1" geo="$2" title="$3"
+  local sel win="$1" geo title="$3"
+  geo="$(cascade_geometry "$1" "$2")"
   shift 3
   sel="$(mktemp)"
   # shellcheck disable=SC2086 # deliberate split of the geometry args

@@ -16,14 +16,15 @@ Basically, a floating pane manager and switcher, to orchestrate your agentic dev
 - Spawn float terminal (*I used this feature before tmux shipped floating panes, I'll understand if it's considered useless*)
 - Global pickers to retrieve your floating terminals and running nvim instance
 - Quick kill an agent or a floating terminal from the picker
+- Cascade panes: each new floating pane can be offset and resized, like an old Windows 9x screensaver
 
 | Spawn chooser                               | Agent float                                   |
 | ------------------------------------------- | --------------------------------------------- |
 | ![spawn chooser](assets/spawn-chooser.png)  | ![agent float](assets/agent-float.png)        |
 | **Agent picker**                            | **Float**                                     |
 | ![agent picker](assets/agent-picker.png)    | ![float](assets/float.png)                    |
-| **Nvim picker**                             |                                               |
-| ![nvim picker](assets/nvim-picker.png)      |                                               |
+| **Nvim picker**                             | **Cascade**                                     |
+| ![nvim picker](assets/nvim-picker.png)      | ![cascade](assets/cascade.png)                    |
 
 
 ## Prerequisites
@@ -95,6 +96,11 @@ set -g @cs_float_list_title  ' float '
 set -g @cs_nvim_list_title   ' nvim '
 set -g @cs_fzf_options       ''            # extra fzf options for every picker
 set -g @cs_picker_cache      'on'          # paint the first frame from a cache
+set -g @cs_cascade           ''            # cascading floats
+set -g @cs_cascade_offset_x  2             # 
+set -g @cs_cascade_offset_y  1             # 
+set -g @cs_cascade_shrink_x  0             # 
+set -g @cs_cascade_shrink_y  0             # 
 ```
 
 The title goes in  pane option: `@cs_title`. 
@@ -124,7 +130,7 @@ tty \t pid \t status (`waiting`, `idle` or `busy`) \t seconds since last activit
 
 `claude` and `vibe` agents are shipped with the pluggin. I'll add some more down the road.
 
-### Customize the pickers
+### Pickers options
 
 `@cs_fzf_options` is passed straight to fzf. 
 `$CS_PICKER` and `$CS_MODE` are exported for bindings that reload the list. 

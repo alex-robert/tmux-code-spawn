@@ -129,13 +129,14 @@ float_geometry() {
 
 # spawn_float <kind> <id> <dir> <window> [command]
 # Creates and focuses a code-spawn pane in <window>. @cs_origin is the window it was last shown in.
+# The geometry cascades when @cs_cascade is set: smaller and offset per float already shown.
 spawn_float() {
   local pane
   [ -d "$3" ] || {
     tmux display-message "tmux-code-spawn: $3 no longer exists"
     return 1
   }
-  pane="$(new_float "$4" "$FLOAT_GEO" -c "$3" ${5:+"$5"})" || return
+  pane="$(new_float "$4" "$(cascade_geometry "$4")" -c "$3" ${5:+"$5"})" || return
   tmux set-option -p -t "$pane" @cs_kind "$1" \; \
     set-option -p -t "$pane" @cs_id "$2" \; \
     set-option -p -t "$pane" @cs_origin "$4" \; \
@@ -145,9 +146,11 @@ spawn_float() {
 
 # show_float <pane> <window>
 # Swaps a parked <pane> with a placeholder float: unlike join-pane, it leaves the tiled layout alone.
+# With @cs_cascade set, the shown pane takes the geometry of the live stack, not its saved one.
 show_float() {
-  local ph
-  ph="$(new_float "$2" "$(float_geometry "$1" "$2")" cat)" || return
+  local ph geo
+  cascade_on && geo="$(cascade_geometry "$2")" || geo="$(float_geometry "$1" "$2")"
+  ph="$(new_float "$2" "$geo" cat)" || return
   tmux swap-pane -d -s "$1" -t "$ph" && tmux select-pane -t "$1" \; set-option -p -t "$1" @cs_origin "$2"
   tmux kill-pane -t "$ph"
 }
@@ -160,3 +163,6 @@ park_float() {
     '#{?pane_floating_flag,#{pane_left} #{pane_top} #{pane_width} #{pane_height},#{@cs_geometry}}'
   tmux break-pane -d -s "$1" -t "=$STORE:"
 }
+
+# shellcheck source=cascade.sh
+. "${BASH_SOURCE[0]%/*}/cascade.sh"
