@@ -141,6 +141,7 @@ spawn_float() {
     set-option -p -t "$pane" @cs_id "$2" \; \
     set-option -p -t "$pane" @cs_origin "$4" \; \
     set-option -p -t "$pane" @cs_title "$(get_tmux_option "@cs_$1_title" '')" \; \
+    set-option -p -t "$pane" @cs_seen "$(date +%s)" \; \
     select-pane -t "$pane"
 }
 
@@ -151,7 +152,8 @@ show_float() {
   local ph geo
   cascade_on && geo="$(cascade_geometry "$2")" || geo="$(float_geometry "$1" "$2")"
   ph="$(new_float "$2" "$geo" cat)" || return
-  tmux swap-pane -d -s "$1" -t "$ph" && tmux select-pane -t "$1" \; set-option -p -t "$1" @cs_origin "$2"
+  tmux swap-pane -d -s "$1" -t "$ph" && tmux select-pane -t "$1" \; set-option -p -t "$1" @cs_origin "$2" \; \
+    set-option -p -t "$1" @cs_seen "$(date +%s)"
   tmux kill-pane -t "$ph"
 }
 

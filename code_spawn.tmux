@@ -14,6 +14,7 @@ bind_option() {
 }
 
 bind_option @cs_agent_key 'key agent'
+bind_option @cs_spawn_key 'spawn'
 bind_option @cs_float_key 'key float'
 bind_option @cs_agent_list_key 'list agent'
 bind_option @cs_float_list_key 'list float'

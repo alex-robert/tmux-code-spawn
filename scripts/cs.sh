@@ -4,7 +4,8 @@
 #   cs.sh key float <client> <pane>    toggle the float of <pane>'s session, <pane> being the
 #                                      client's current one: spawn, show, focus, jump to or hide it
 #   cs.sh key agent <client> <pane>    toggle the agent keyed on <pane>'s working directory, any
-#                                      kind, else open the spawn chooser
+#                                      kind, the last focused first, else open the spawn chooser
+#   cs.sh spawn <client> <pane>        open the spawn chooser: a new agent, even next to one of its kind
 #   cs.sh list <mode> <client> <pane>  open the <mode> picker (agent, float, nvim)
 #   cs.sh park <pane>                  park <pane> if it is a code-spawn pane
 #
@@ -27,7 +28,8 @@ reveal() {
     show_float "$1" "$3"
     return
   fi
-  tmux switch-client -c "$2" -t "$1" \; select-window -t "$1" \; select-pane -t "$1"
+  tmux switch-client -c "$2" -t "$1" \; select-window -t "$1" \; select-pane -t "$1" \; \
+    set-option -p -t "$1" @cs_seen "$(date +%s)"
 }
 
 # focus_pane <found> <window> <client> <pane>
@@ -38,7 +40,7 @@ focus_pane() {
     return
   }
   [ "$(tmux display-message -p -t "$1" '#{window_id}')" = "$2" ] && {
-    tmux select-pane -t "$1"
+    tmux select-pane -t "$1" \; set-option -p -t "$1" @cs_seen "$(date +%s)"
     return
   }
   reveal "$1" "$3" "$2"
@@ -85,11 +87,12 @@ work_dir() {
 }
 
 # find_agent_pane <id>
-# An agent pane of any kind keyed on <id>.
-# ponytail: several agents on the same key -> the first listed wins, the picker reaches the others.
+# The agent pane of any kind keyed on <id> the plugin last focused, @cs_seen being stamped on spawn,
+# show, focus and jump. ponytail: a mouse click does not stamp it, a pane-focus-in hook would.
 find_agent_pane() {
-  tmux list-panes -a -F $'#{pane_id}\t#{@cs_kind}\t#{@cs_id}' 2>/dev/null |
-    awk -F'\t' -v i="$1" '$2 != "" && $2 != "float" && $3 == i { print $1; exit }'
+  tmux list-panes -a -F $'#{pane_id}\t#{@cs_kind}\t#{@cs_id}\t#{@cs_seen}' 2>/dev/null |
+    awk -F'\t' -v i="$1" '$2 != "" && $2 != "float" && $3 == i && (p == "" || $4 + 0 > s) { s = $4 + 0; p = $1 }
+      END { if (p != "") print p }'
 }
 
 # toggle_agent <client> <pane>
@@ -105,15 +108,16 @@ toggle_agent() {
   focus_pane "$found" "$win" "$1" "$2"
 }
 
-# spawn_agent <agent> <client> <pane>
-# Toggles the <agent> keyed on <pane>'s working directory, spawning it from its options.
+# spawn_agent <agent> <pane>
+# Spawns a new <agent> keyed on <pane>'s working directory from its options, even when one is
+# already there: a second agent started from the main checkout can move itself to a worktree.
 spawn_agent() {
   local win path cmd args
-  IFS=$'\t' read -r win path < <(tmux display-message -p -t "$3" $'#{window_id}\t#{pane_current_path}')
+  IFS=$'\t' read -r win path < <(tmux display-message -p -t "$2" $'#{window_id}\t#{pane_current_path}')
   path="$(work_dir "$path")"
   cmd="$(get_tmux_option "@cs_$1_command" "$1")"
   args="$(get_tmux_option "@cs_$1_args" '')"
-  cs_locked toggle_pane "$1" "$(session_hash "$path")" "$path" "$win" "$2" "$3" "$cmd${args:+ $args}"
+  spawn_float "$1" "$(session_hash "$path")" "$path" "$win" "$cmd${args:+ $args}"
 }
 
 # pick <window> <geometry> <title> <picker args...>
@@ -136,7 +140,7 @@ choose() {
   local sel agents
   read -ra agents <<<"$(get_tmux_option @cs_agents 'claude vibe')"
   [ "${#agents[@]}" -eq 1 ] && {
-    spawn_agent "${agents[0]}" "$1" "$2"
+    spawn_agent "${agents[0]}" "$2"
     return
   }
   sel="$(pick "$(tmux display-message -p -t "$2" '#{window_id}')" "$CHOOSE_GEO" ' spawn ' --choose)"
@@ -150,7 +154,7 @@ choose() {
 picked() {
   local win session origin
   [ "${1#+}" != "$1" ] && {
-    spawn_agent "${1#+}" "$2" "$3"
+    spawn_agent "${1#+}" "$3"
     return
   }
   win="$(tmux display-message -p -t "$3" '#{window_id}')"
@@ -175,6 +179,7 @@ key)
     [ $? -eq 2 ] && choose "$3" "$4"
   }
   ;;
+spawn) choose "$2" "$3" ;;
 list) list "$2" "$3" "$4" ;;
 park) park_cs "$2" ;;
 esac

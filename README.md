@@ -37,6 +37,7 @@ Basically, a floating pane manager and switcher, to orchestrate your agentic dev
 
 ```tmux
 set -g @cs_agent_key      'i' # Toggle currently running agent or agent selector
+set -g @cs_spawn_key      'N' # Spawn a new agent in the current project
 set -g @cs_agent_list_key 'u' # Open global agent switcher
 set -g @cs_float_key      'f' # Open scratch terminal pane switcher
 set -g @cs_nvim_list_key  'e' # Open nvim switcher
@@ -60,11 +61,15 @@ Set `@cs_park_key` to rebind it (doesn't touch your tmux dettach binding)
 | `@cs_<kind>_key`| shown in another window   | jump to window/session and show                                             |
 | `@cs_<kind>_key`| focused                   | hide                                                                        |
 | `@cs_<mode>_list_key`     |           | open the `<mode>` picker                                                          |
+| `@cs_spawn_key`           |           | open the spawn chooser: always a new agent, even next to one of the same kind |
 | `prefix` + `@cs_park_key` | focused   | hide the focused code-spawn pane  |
 
-`<kind>` is either `agent` or `float`
-`<mode>` is `agent`, `float` or `nvim`
-`@cs_agent_key` looks for an agent of any kind keyed on the current directory, then on its repo root. 
+`<kind>` is either `agent` or `float`  
+`<mode>` is `agent`, `float` or `nvim`  
+`@cs_agent_key` looks for an agent of any kind keyed on the current directory, then on its repo root.  
+`@cs_<agent>_key` toggles the last agent focused with the plugin, use `@cs_agent_list_key` to reach the others.  
+
+If a worktree is created by an agent, the work dir doesn't changes: smart jum still brings you where you've spawned it.
 
 In a picker :
 
@@ -80,6 +85,7 @@ In a picker :
 set -g @cs_agents            'claude vibe' # agents in spawn chooser
 set -g @cs_agent_key         ''            # keys, each bound only when set
 set -g @cs_agent_list_key    ''
+set -g @cs_spawn_key         ''
 set -g @cs_module_markers    'package.json Cargo.toml go.mod pyproject.toml' 
 set -g @cs_float_key         ''
 set -g @cs_float_list_key    ''
@@ -148,6 +154,29 @@ set -g @cs_fzf_options "\
   --bind 'a:unbind(j,k,q,i,a,x)+change-prompt(filter> )' \
   --bind 'esc:rebind(j,k,q,i,a,x)+change-prompt(nav> )'"
 ```
+
+## Tmux config helpers
+
+Examples of what you can put in your config to resize and move floating panes.
+
+### Resize panes vim style with prefix+h/j/k/l 
+```tmux
+bind -r h if -F '#{pane_floating_flag}' 'resize-pane -R -2' 'resize-pane -L 2'
+bind -r j resize-pane -D 2
+bind -r k if -F '#{pane_floating_flag}' 'resize-pane -D -2' 'resize-pane -U 2'
+bind -r l resize-pane -R 2
+```
+
+### Move floating panes arround with prefix+H/J/K/L
+```tmux
+bind -r H if -F '#{pane_floating_flag}' 'move-pane -L 2'
+bind -r J if -F '#{pane_floating_flag}' 'move-pane -D 1'
+bind -r K if -F '#{pane_floating_flag}' 'move-pane -U 1'
+bind -r L if -F '#{pane_floating_flag}' 'move-pane -R 2'
+```
+
+> [!WARNING] 
+> If `@cs_cascade` in `on`, panes will be brought back to central/offseted position in the stack when respawned
 
 ## License
 
