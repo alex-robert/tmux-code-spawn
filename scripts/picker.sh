@@ -19,29 +19,32 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/helpers.sh"
 
 # statuses
-# Every agent's status helper: @cs_<agent>_status, else the bundled status/<agent>.sh. A helper
+# Every agent's status helper: @cs_<agent>_status, else the bundled one named after the agent or
+# its command. Agents sharing a command share its helper, which runs once. A helper
 # prints one line per live agent, its tty as `ps` prints it, its last activity in epoch seconds
 # (empty when unknown) and a status of waiting, idle or busy:
 #   Line: tty \t pid \t status \t seen-at
-# picker.sh tags each line with the agent name.
+# picker.sh tags each line with the command name.
 statuses() {
-  local agent helper
-  for agent in $(get_tmux_option @cs_agents 'claude vibe'); do
+  local agent bin helper
+  for agent in $(list_agents | agent_slug); do
+    bin="$(agent_bin "$agent")"
     helper="$(get_tmux_option "@cs_${agent}_status" "$DIR/status/$agent.sh")"
-    [ -x "$helper" ] && "$helper" 2>/dev/null | awk -v a="$agent" '{ print a "\t" $0 }'
+    [ -x "$helper" ] || helper="$DIR/status/$bin.sh"
+    [ -x "$helper" ] && printf '%s\t%s\n' "$bin" "$helper"
+  done | sort -u | while IFS=$'\t' read -r bin helper; do
+    "$helper" 2>/dev/null </dev/null | awk -v a="$bin" '{ print a "\t" $0 }'
   done
 }
 
 # Agent panes the plugin spawned, loose agents found by a process scan, and the statuses,
 # joined on the pane. The scan matches the basename of an agent's command, or of the script
-# an interpreter runs. A status names the kind of a loose agent, its pid is what ctrl-x kills.
+# an interpreter runs. An agent shows as its command name, its pid is what ctrl-x kills.
 #   Row: pane_id \t kill-arg \t loc \t icon \t kind \t age \t spot \t path
 rows_agent() {
-  local agent cmd bases='' sort_keys='-k2,2n -k1,1n'
-  for agent in $(get_tmux_option @cs_agents 'claude vibe'); do
-    cmd="$(get_tmux_option "@cs_${agent}_command" "$agent")"
-    cmd="${cmd%% *}"
-    bases="$bases $agent=${cmd##*/}"
+  local agent bases='' sort_keys='-k2,2n -k1,1n'
+  for agent in $(list_agents | agent_slug); do
+    bases="$bases $(agent_bin "$agent")"
   done
   # status: rank asc (what needs you floats up), then age asc so whatever just went idle sits
   # at the top of its group. recent: age asc alone.
@@ -51,7 +54,7 @@ rows_agent() {
     function agent_pane(p) { return kind[p] != "" && kind[p] != "float" }
     BEGIN {
       n = split(bases, b, " ")
-      for (i = 1; i <= n; i++) { split(b[i], kv, "="); agent_of[kv[2]] = kv[1] }
+      for (i = 1; i <= n; i++) agent_of[b[i]] = b[i]
     }
     FNR == 1 { f++ }
     f == 1 { pane_of[$2] = $1; kind[$1] = $3; loc[$1] = $4; spot[$1] = $5; path[$1] = $6; order[++np] = $1; next }
@@ -90,7 +93,7 @@ rows_agent() {
         dir = path[p]
         if (index(dir, home) == 1) dir = "~" substr(dir, length(home) + 1)
 
-        print secs, rank, p, agent_pane(p) ? p : pid[p], loc[p], icon, (has || !agent_pane(p)) ? scan[p] : kind[p],
+        print secs, rank, p, agent_pane(p) ? p : pid[p], loc[p], icon, (p in scan) ? scan[p] : kind[p],
           sprintf("%5s", age), spot[p], dir
       }
     }
@@ -147,7 +150,7 @@ case "${1:-}" in
   exit 0
   ;;
 --choose)
-  sel=$(get_tmux_option @cs_agents 'claude vibe' | tr ' ' '\n' | awk NF)
+  sel=$(list_agents)
   [ "$(wc -l <<<"$sel")" -gt 1 ] && sel=$(FZF_DEFAULT_OPTS='' fzf --reverse --cycle --header='enter: spawn' <<<"$sel")
   [ -n "$sel" ] && printf '+%s' "$sel" >"${2:-/dev/null}"
   exit 0

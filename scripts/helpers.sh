@@ -11,6 +11,30 @@ get_tmux_option() {
   fi
 }
 
+# list_agents
+# The names in @cs_agents, one per line: split on commas when there is one, else on spaces.
+list_agents() {
+  local list sep=' '
+  list="$(get_tmux_option @cs_agents 'claude vibe')"
+  [ "${list#*,}" != "$list" ] && sep=','
+  tr "$sep" '\n' <<<"$list" | awk 'NF { $1 = $1; print }'
+}
+
+# agent_slug
+# Filter: agent names to the <agent> of their options, `Claude Opus` -> `claude_opus`.
+agent_slug() {
+  tr '[:upper:] ' '[:lower:]_'
+}
+
+# agent_bin <slug>
+# The basename of an agent's command, without its args.
+agent_bin() {
+  local cmd
+  cmd="$(get_tmux_option "@cs_$1_command" "$1")"
+  cmd="${cmd%% *}"
+  printf '%s' "${cmd##*/}"
+}
+
 # session_hash <string>
 # Short, stable 8-char hash for deriving a session name from a path.
 session_hash() {

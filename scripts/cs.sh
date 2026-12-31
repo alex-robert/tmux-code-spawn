@@ -112,12 +112,13 @@ toggle_agent() {
 # Spawns a new <agent> keyed on <pane>'s working directory from its options, even when one is
 # already there: a second agent started from the main checkout can move itself to a worktree.
 spawn_agent() {
-  local win path cmd args
+  local win path cmd args slug
+  slug="$(agent_slug <<<"$1")"
   IFS=$'\t' read -r win path < <(tmux display-message -p -t "$2" $'#{window_id}\t#{pane_current_path}')
   path="$(work_dir "$path")"
-  cmd="$(get_tmux_option "@cs_$1_command" "$1")"
-  args="$(get_tmux_option "@cs_$1_args" '')"
-  spawn_float "$1" "$(session_hash "$path")" "$path" "$win" "$cmd${args:+ $args}"
+  cmd="$(get_tmux_option "@cs_${slug}_command" "$slug")"
+  args="$(get_tmux_option "@cs_${slug}_args" '')"
+  spawn_float "$slug" "$(session_hash "$path")" "$path" "$win" "$cmd${args:+ $args}"
 }
 
 # pick <window> <geometry> <title> <picker args...>
@@ -138,9 +139,9 @@ pick() {
 # A single agent in @cs_agents is spawned without the chooser.
 choose() {
   local sel agents
-  read -ra agents <<<"$(get_tmux_option @cs_agents 'claude vibe')"
-  [ "${#agents[@]}" -eq 1 ] && {
-    spawn_agent "${agents[0]}" "$2"
+  agents="$(list_agents)"
+  [ "$(wc -l <<<"$agents")" -eq 1 ] && {
+    spawn_agent "$agents" "$2"
     return
   }
   sel="$(pick "$(tmux display-message -p -t "$2" '#{window_id}')" "$CHOOSE_GEO" ' spawn ' --choose)"

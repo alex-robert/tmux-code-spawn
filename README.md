@@ -82,7 +82,7 @@ In a picker :
 ## Options and defaults
 
 ```tmux
-set -g @cs_agents            'claude vibe' # agents in spawn chooser
+set -g @cs_agents            'claude vibe' # agents in spawn chooser, separated by spaces or commas
 set -g @cs_agent_key         ''            # keys, each bound only when set
 set -g @cs_agent_list_key    ''
 set -g @cs_spawn_key         ''
@@ -129,6 +129,17 @@ set -g pane-border-format ' #{?#{@cs_title},#{@cs_title},#{pane_title}} '
 set -g @cs_agents            'claude vibe gramm'
 set -g @cs_gramm_command     'kilo'
 ```
+
+- To use names with spaces, separate them with commas. `<agent>` is then the name in lowercase, with `_` for spaces.
+Handy to spawn an agent on a given model:
+
+```tmux
+set -g @cs_agents               'Claude Fable, Claude Opus, vibe'
+set -g @cs_claude_fable_command 'claude --model fable'
+set -g @cs_claude_opus_command  'claude --model opus'
+```
+
+The agent picker shows the command name (`claude`), and agents sharing a command share its status helper.
 
 - Add a status helper `@cs_<agent>_status` script:
 Any executable printing a tab-separated line per live agent: 
